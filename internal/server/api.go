@@ -315,6 +315,11 @@ func handleUpstreamRedirect(w http.ResponseWriter, r *http.Request) {
 // the model's process, bypassing model dispatch by body/query inspection.
 func (s *Server) handleUpstream(w http.ResponseWriter, r *http.Request) {
 	upstreamPath := r.PathValue("upstreamPath")
+	// Capture the original escaped path before any mutation. r.PathValue and
+	// FindModelInPath operate on the *decoded* path (Go's ServeMux collapses
+	// %2F to '/'), so we recover the escaped remainder below to forward encoded
+	// slashes to the upstream intact.
+	origEscapedPath := r.URL.EscapedPath()
 
 	searchName, modelID, remainingPath, found := shared.FindModelInPath(s.cfg, "/"+upstreamPath)
 	if !found {
@@ -339,6 +344,16 @@ func (s *Server) handleUpstream(w http.ResponseWriter, r *http.Request) {
 
 	// Strip the /upstream/<model> prefix before forwarding.
 	r.URL.Path = remainingPath
+	// Preserve percent-encoded path segments (notably %2F) into the upstream
+	// request. Some upstreams encode subpaths and 404 if the encoding is lost —
+	// e.g. ComfyUI loads saved workflows via /userdata/workflows%2Ffoo.json.
+	// Recover the escaped remainder from the original escaped path and stash it
+	// in RawPath; the default httputil.ReverseProxy director (joinURLPath)
+	// forwards it verbatim. If RawPath is inconsistent with Path, Go's
+	// url.EscapedPath() ignores it, so this is a safe no-op in the common case.
+	if rest := strings.TrimPrefix(origEscapedPath, "/upstream/"+searchName); rest != origEscapedPath {
+		r.URL.RawPath = rest
+	}
 	// Pin the resolved model so the router skips body/query extraction.
 	*r = *r.WithContext(shared.SetContext(r.Context(), shared.ReqContextData{Model: searchName, ModelID: modelID, Metadata: make(map[string]string)}))
 

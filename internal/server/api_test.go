@@ -141,6 +141,27 @@ func TestServer_HandleUpstream(t *testing.T) {
 	})
 }
 
+// A percent-encoded slash (%2F) in the path must reach the upstream still
+// encoded. Go's ServeMux decodes it for r.PathValue, and stripping the
+// /upstream/<model> prefix via the decoded path would forward a bare '/',
+// which 404s upstreams that encode subpaths (e.g. ComfyUI's saved-workflow
+// API: GET /userdata/workflows%2Ffoo.json).
+func TestServer_HandleUpstream_PreservesEncodedPath(t *testing.T) {
+	local := newStubRouter([]string{"m1"}, "ok")
+	s := newTestServer(local, newStubRouter(nil, ""))
+	s.cfg = config.Config{Models: map[string]config.ModelConfig{"m1": {}}}
+
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/upstream/m1/userdata/workflows%2Ffoo.json", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", w.Code)
+	}
+	got, _ := local.lastEscaped.Load().(string)
+	if want := "/userdata/workflows%2Ffoo.json"; got != want {
+		t.Errorf("forwarded escaped path = %q, want %q", got, want)
+	}
+}
+
 func upstreamMetricsServer(response string) *Server {
 	cfg := config.Config{Models: map[string]config.ModelConfig{"m1": {}}}
 	proxylog := logmon.NewWriter(io.Discard)

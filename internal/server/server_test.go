@@ -27,6 +27,7 @@ type stubRouter struct {
 	running       map[string]process.ProcessState
 	unloadCalls   atomic.Int32
 	loggers       map[string]*logmon.Monitor
+	lastEscaped   atomic.Value // string: r.URL.EscapedPath() of the last served request
 }
 
 func newStubRouter(models []string, response string) *stubRouter {
@@ -39,7 +40,10 @@ func newStubRouter(models []string, response string) *stubRouter {
 
 func (s *stubRouter) Handles(model string) bool      { return s.models[model] }
 func (s *stubRouter) Shutdown(_ time.Duration) error { s.shutdownCalls.Add(1); return nil }
-func (s *stubRouter) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+func (s *stubRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r != nil {
+		s.lastEscaped.Store(r.URL.EscapedPath())
+	}
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(s.response))
 }
